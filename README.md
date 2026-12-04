@@ -25,7 +25,7 @@ The exe isn't code-signed, so Windows SmartScreen shows "Windows protected your 
 
 Then open **http://127.0.0.1:5250**.
 
-Quipu adds a **Quipu** shortcut to your Start menu each time it starts. Windows search doesn't find a loose exe, so you need that shortcut to launch it from Start. If you move the exe, the next start updates the shortcut. To turn it off, untick **Show in Start menu** in the tray menu. If Quipu is already running, the shortcut just opens the dashboard.
+Quipu adds a **Quipu** shortcut to your Start menu each time it starts. Windows search doesn't find a loose exe, so you need that shortcut to launch it from Start. If you move the exe, the next start updates the shortcut. To turn it off, untick **Show in Start menu** in the tray menu. If Quipu is already running, the shortcut just opens the dashboard. If an older Quipu process is still around but its dashboard doesn't respond, Quipu offers to end it and start fresh.
 
 On first start Quipu creates `%USERPROFILE%\Quipu\quipu.yaml` and installs the newest llama.cpp build for your GPU:
 

@@ -39,12 +39,45 @@ public static class Program
         }
 
         var configPath = ConfigStore.Locate(args);
-        using var mutex = new Mutex(true, @"Local\Quipu.SingleInstance", out var first);
-        if (!first)
+        using var mutex = new Mutex(false, @"Local\Quipu.SingleInstance");
+        if (!TryAcquire(mutex, 0))
         {
-            // already running: just bring up the dashboard
-            try { OpenBrowser(new ConfigStore(configPath, NullLogger()).Current.Server.Listen); } catch { }
-            return 0;
+            string listenUrl;
+            try { listenUrl = new ConfigStore(configPath, NullLogger()).Current.Server.Listen; }
+            catch { listenUrl = "http://127.0.0.1:5250"; }
+
+            // already running and healthy: just bring up the dashboard
+            if (InstanceResponds(listenUrl))
+            {
+                OpenBrowser(listenUrl);
+                return 0;
+            }
+
+            // running but its web server is gone (e.g. a shutdown that hung halfway): it holds the single-instance
+            // lock, so without this every launch would only open a dead dashboard URL and exit
+            var stale = OtherQuipuProcesses();
+            var pids = string.Join(", ", stale.Select(p => p.Id));
+            var message = $"Quipu is already running (PID {pids}), but it does not respond at {LocalUrl(listenUrl)}.";
+            if (headless)
+            {
+                Console.Error.WriteLine(message + " End that process and try again.");
+                return 1;
+            }
+            // topmost owner, so the question can't open hidden behind other windows
+            using var owner = new System.Windows.Forms.Form { TopMost = true, ShowInTaskbar = false };
+            var answer = System.Windows.Forms.MessageBox.Show(owner,
+                message + "\n\nEnd it and start Quipu again? Models it started are stopped too.",
+                "Quipu", System.Windows.Forms.MessageBoxButtons.YesNo, System.Windows.Forms.MessageBoxIcon.Warning);
+            if (answer != System.Windows.Forms.DialogResult.Yes) return 1;
+            foreach (var p in stale)
+            {
+                try { p.Kill(entireProcessTree: true); p.WaitForExit(10_000); } catch { }
+            }
+            if (!TryAcquire(mutex, 10_000))
+            {
+                Fatal($"Quipu could not take over from the unresponsive instance (PID {pids}). End it in Task Manager and try again.", headless);
+                return 1;
+            }
         }
 
         WebApplication app;
@@ -78,16 +111,63 @@ public static class Program
         if (listen.OpenBrowserOnStart && !args.Contains("--no-browser")) OpenBrowser(listen.Listen);
 
         // a loose exe never shows up in Start menu search on its own, so keep a shortcut there;
-        // pass --config only if the default lookup (env var, next to the exe, %USERPROFILE%\Quipu) would miss this config
+        // pass --config only if the default lookup (env var, next to the exe, %USERPROFILE%\Quipu) would miss this config.
+        // A run with another config (e.g. a one-off --config test) creates the shortcut only if there is none yet,
+        // so it can't repoint the user's existing shortcut at that config.
         var configArg = string.Equals(Path.GetFullPath(ConfigStore.Locate([])), Path.GetFullPath(configPath), StringComparison.OrdinalIgnoreCase)
             ? null : Path.GetFullPath(configPath);
-        StartMenu.Ensure(configArg, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Quipu.StartMenu"));
+        if (configArg is null || !File.Exists(StartMenu.ShortcutPath))
+            StartMenu.Ensure(configArg, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Quipu.StartMenu"));
 
         System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
         System.Windows.Forms.Application.EnableVisualStyles();
-        System.Windows.Forms.Application.Run(new TrayContext(app.Services, () => app.StopAsync().GetAwaiter().GetResult(), configArg));
-        app.StopAsync().GetAwaiter().GetResult();
+        System.Windows.Forms.Application.Run(new TrayContext(app.Services, () => StopHost(app), configArg));
+        // a stop that can't finish must not leave a process behind that holds the single-instance lock
+        if (!StopHost(app)) Environment.Exit(0);
         return 0;
+    }
+
+    /// <summary>
+    /// Stops the web host off the UI thread (an await inside the shutdown must not try to resume on the
+    /// blocked WinForms thread, which would deadlock) and gives up after 20 s. Returns false on timeout.
+    /// </summary>
+    private static bool StopHost(WebApplication app)
+    {
+        try { return Task.Run(() => app.StopAsync()).Wait(TimeSpan.FromSeconds(20)); }
+        catch { return true; } // already stopped or disposed
+    }
+
+    private static bool TryAcquire(Mutex mutex, int timeoutMs)
+    {
+        try { return mutex.WaitOne(timeoutMs); }
+        catch (AbandonedMutexException) { return true; } // the previous owner died without releasing it
+    }
+
+    /// <summary>True if something answers HTTP at Quipu's address (any status, e.g. 401 with an API key, counts).</summary>
+    private static bool InstanceResponds(string listen)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        var url = LocalUrl(listen).TrimEnd('/') + "/api/status";
+        for (var attempt = 0; attempt < 3; attempt++) // the other instance may still be starting
+        {
+            try
+            {
+                using var _ = http.GetAsync(url).GetAwaiter().GetResult();
+                return true;
+            }
+            catch
+            {
+                Thread.Sleep(1000);
+            }
+        }
+        return false;
+    }
+
+    private static Process[] OtherQuipuProcesses()
+    {
+        var self = Environment.ProcessId;
+        var name = Path.GetFileNameWithoutExtension(Environment.ProcessPath ?? "Quipu");
+        return Process.GetProcessesByName(name).Where(p => p.Id != self).ToArray();
     }
 
     private static WebApplication BuildApp(string[] args, string configPath)
@@ -189,9 +269,12 @@ public static class Program
 
     public static void OpenBrowser(string url)
     {
-        var u = url.Replace("0.0.0.0", "127.0.0.1").Replace("[::]", "127.0.0.1").Replace("+", "127.0.0.1").Replace("*", "127.0.0.1");
-        try { Process.Start(new ProcessStartInfo(u) { UseShellExecute = true }); } catch { }
+        try { Process.Start(new ProcessStartInfo(LocalUrl(url)) { UseShellExecute = true }); } catch { }
     }
+
+    /// <summary>The listen address as a URL this PC can open (wildcard hosts become 127.0.0.1).</summary>
+    private static string LocalUrl(string url) =>
+        url.Replace("0.0.0.0", "127.0.0.1").Replace("[::]", "127.0.0.1").Replace("+", "127.0.0.1").Replace("*", "127.0.0.1");
 
     private static void Fatal(string message, bool headless)
     {

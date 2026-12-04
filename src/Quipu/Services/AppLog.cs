@@ -46,8 +46,10 @@ public sealed class AppLogProvider : ILoggerProvider
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
+        // framework categories only from Warning, except the host lifetime ("Application is shutting down...")
         public bool IsEnabled(LogLevel level) =>
-            level >= (category.StartsWith("Microsoft", StringComparison.Ordinal) || category.StartsWith("System", StringComparison.Ordinal)
+            level >= ((category.StartsWith("Microsoft", StringComparison.Ordinal) || category.StartsWith("System", StringComparison.Ordinal))
+                      && category != "Microsoft.Hosting.Lifetime"
                 ? LogLevel.Warning
                 : LogLevel.Information);
 

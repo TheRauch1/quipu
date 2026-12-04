@@ -49,7 +49,21 @@ public sealed class TrayContext : ApplicationContext
         _timer = new System.Windows.Forms.Timer { Interval = 3000 };
         _timer.Tick += (_, _) => UpdateTooltip();
         _timer.Start();
+
+        // If the web host stops for any reason other than Quit, don't linger as a tray icon without a dashboard:
+        // that process would keep the single-instance lock, so the Start menu shortcut couldn't start Quipu.
+        // Log who stopped it (StopApplication runs these callbacks synchronously, so the stack shows the caller).
+        var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        var log = services.GetRequiredService<ILoggerFactory>().CreateLogger("Quipu.Tray");
+        services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(() =>
+        {
+            if (_quitting) return;
+            log.LogWarning("Web host is stopping without Quit; closing the tray too. Caller:\n{Stack}", Environment.StackTrace);
+            ui.Post(_ => Quit(), null);
+        });
     }
+
+    private volatile bool _quitting;
 
     private ConfigStore Config => _services.GetRequiredService<ConfigStore>();
     private InstanceManager Instances => _services.GetRequiredService<InstanceManager>();
@@ -147,6 +161,8 @@ public sealed class TrayContext : ApplicationContext
 
     private void Quit()
     {
+        if (_quitting) return;
+        _quitting = true;
         _timer.Stop();
         _icon.Visible = false;
         try { _shutdown(); } catch { }
