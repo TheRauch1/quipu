@@ -13,6 +13,7 @@ public sealed partial class ModelService(
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new LenientStringConverter() },
     };
 
     public IReadOnlyList<ModelView> List()

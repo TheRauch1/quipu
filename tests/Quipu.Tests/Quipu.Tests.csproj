@@ -20,6 +20,7 @@
     <Compile Include="..\..\src\Quipu\Config\QuipuConfig.cs" Link="App\QuipuConfig.cs" />
     <Compile Include="..\..\src\Quipu\Config\ConfigStore.cs" Link="App\ConfigStore.cs" />
     <Compile Include="..\..\src\Quipu\Config\NetworkAccess.cs" Link="App\NetworkAccess.cs" />
+    <Compile Include="..\..\src\Quipu\Config\LenientStringConverter.cs" Link="App\LenientStringConverter.cs" />
     <Compile Include="..\..\src\Quipu\Services\CommandBuilder.cs" Link="App\CommandBuilder.cs" />
     <Compile Include="..\..\src\Quipu\Services\AssetPicker.cs" Link="App\AssetPicker.cs" />
     <Compile Include="..\..\src\Quipu\Services\BuildSpec.cs" Link="App\BuildSpec.cs" />

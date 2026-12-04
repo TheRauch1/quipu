@@ -25,6 +25,8 @@ The exe isn't code-signed, so Windows SmartScreen shows "Windows protected your 
 
 Then open **http://127.0.0.1:5250**.
 
+Quipu adds a **Quipu** shortcut to your Start menu each time it starts. Windows search doesn't find a loose exe, so you need that shortcut to launch it from Start. If you move the exe, the next start updates the shortcut. To turn it off, untick **Show in Start menu** in the tray menu. If Quipu is already running, the shortcut just opens the dashboard.
+
 On first start Quipu creates `%USERPROFILE%\Quipu\quipu.yaml` and installs the newest llama.cpp build for your GPU:
 
 ```
@@ -218,13 +220,21 @@ Restart Quipu after changing `listen`, then open `http://<this PC's IP>:5250` (o
 
 ## Let Claude manage it (MCP)
 
-Quipu has a built-in MCP server at `/mcp` (streamable HTTP). Add it to Claude Code:
+Quipu has a built-in MCP server at `/mcp` (streamable HTTP). To add it to Claude Code for all your projects, run:
 
 ```powershell
-claude mcp add --transport http quipu http://127.0.0.1:5250/mcp
+claude mcp add --transport http --scope user quipu http://127.0.0.1:5250/mcp
 ```
 
-If you set `server.apiKey`, add `--header "X-Api-Key: <key>"`.
+This writes the following entry to `%USERPROFILE%\.claude.json` (you can also add it there by hand):
+
+```json
+"mcpServers": { "quipu": { "type": "http", "url": "http://127.0.0.1:5250/mcp" } }
+```
+
+- **API key:** if you set `server.apiKey`, add `--header "X-Api-Key: <key>"`.
+- **Quipu must be running.** If it isn't, Claude reports the server as failed to connect (`ECONNREFUSED`). Start Quipu, then reconnect with `/mcp` or start a new session.
+- **Numbers or strings:** for numeric settings in `update_model` / `paramsJson` (e.g. `gpuLayers`, `args` values), both `99` and `"99"` work.
 
 The 25 tools cover status/GPU, listing, starting, stopping and restarting models, logs, creating and updating profiles, default params, Hugging Face search, file listing and download, llama.cpp releases, install and pinning, jobs, and reading, replacing and applying `quipu.yaml`. Token values can't be set over MCP; add those yourself in the dashboard.
 
@@ -267,6 +277,7 @@ src/Quipu/
   Api/                        REST endpoints, network/API-key/origin guard, error mapping
   Mcp/QuipuTools.cs           MCP tools
   Tray/TrayContext.cs         tray icon
+  Tray/StartMenu.cs           Start menu shortcut
   wwwroot/                    dashboard (embedded into the exe)
 tests/Quipu.Tests/            xUnit tests for the platform-neutral parts
 ```

@@ -19,10 +19,14 @@ public sealed class TrayContext : ApplicationContext
     private readonly System.Windows.Forms.Timer _timer;
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _sleepEvents = new();
 
-    public TrayContext(IServiceProvider services, Action shutdown)
+    private readonly string? _configArg;
+
+    /// <param name="configArg">the --config value the Start menu shortcut should pass, or null when the default lookup finds it</param>
+    public TrayContext(IServiceProvider services, Action shutdown, string? configArg = null)
     {
         _services = services;
         _shutdown = shutdown;
+        _configArg = configArg;
         _icon = new NotifyIcon
         {
             Icon = DrawIcon(),
@@ -98,6 +102,13 @@ public sealed class TrayContext : ApplicationContext
         var autostart = new ToolStripMenuItem("Start with Windows") { Checked = IsAutostart() };
         autostart.Click += (_, _) => SetAutostart(!IsAutostart());
         menu.Items.Add(autostart);
+        var startMenu = new ToolStripMenuItem("Show in Start menu") { Checked = StartMenu.Enabled };
+        startMenu.Click += (_, _) =>
+        {
+            try { StartMenu.SetEnabled(!StartMenu.Enabled, _configArg); }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Quipu"); }
+        };
+        menu.Items.Add(startMenu);
         menu.Items.Add("Quit", null, (_, _) => Quit());
     }
 
@@ -155,9 +166,17 @@ public sealed class TrayContext : ApplicationContext
     /// <summary>Draws the tray icon at runtime (no binary assets needed).</summary>
     private static Icon DrawIcon()
     {
-        using var bmp = new Bitmap(32, 32);
+        using var bmp = DrawBitmap(32);
+        return Icon.FromHandle(bmp.GetHicon());
+    }
+
+    /// <remarks>tools\make-icon.ps1 draws the same badge for the exe icon (src\Quipu\quipu.ico); keep the two in step.</remarks>
+    private static Bitmap DrawBitmap(int size)
+    {
+        var bmp = new Bitmap(size, size);
         using (var g = Graphics.FromImage(bmp))
         {
+            g.ScaleTransform(size / 32f, size / 32f);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             using var path = new GraphicsPath();
@@ -170,9 +189,9 @@ public sealed class TrayContext : ApplicationContext
             using var brush = new LinearGradientBrush(new Rectangle(0, 0, 32, 32), Color.FromArgb(124, 92, 255), Color.FromArgb(255, 122, 89), 45f);
             g.FillPath(brush, path);
             using var font = new Font("Segoe UI", 17, FontStyle.Bold, GraphicsUnit.Pixel);
-            var size = g.MeasureString("Q", font);
-            g.DrawString("Q", font, Brushes.White, (32 - size.Width) / 2 + 1, (32 - size.Height) / 2);
+            var text = g.MeasureString("Q", font);
+            g.DrawString("Q", font, Brushes.White, (32 - text.Width) / 2 + 1, (32 - text.Height) / 2);
         }
-        return Icon.FromHandle(bmp.GetHicon());
+        return bmp;
     }
 }

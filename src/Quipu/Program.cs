@@ -77,9 +77,15 @@ public static class Program
         }
         if (listen.OpenBrowserOnStart && !args.Contains("--no-browser")) OpenBrowser(listen.Listen);
 
+        // a loose exe never shows up in Start menu search on its own, so keep a shortcut there;
+        // pass --config only if the default lookup (env var, next to the exe, %USERPROFILE%\Quipu) would miss this config
+        var configArg = string.Equals(Path.GetFullPath(ConfigStore.Locate([])), Path.GetFullPath(configPath), StringComparison.OrdinalIgnoreCase)
+            ? null : Path.GetFullPath(configPath);
+        StartMenu.Ensure(configArg, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Quipu.StartMenu"));
+
         System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
         System.Windows.Forms.Application.EnableVisualStyles();
-        System.Windows.Forms.Application.Run(new TrayContext(app.Services, () => app.StopAsync().GetAwaiter().GetResult()));
+        System.Windows.Forms.Application.Run(new TrayContext(app.Services, () => app.StopAsync().GetAwaiter().GetResult(), configArg));
         app.StopAsync().GetAwaiter().GetResult();
         return 0;
     }
@@ -151,6 +157,7 @@ public static class Program
             o.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
             o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
             o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+            o.SerializerOptions.Converters.Add(new LenientStringConverter());
         });
         builder.Services.AddOpenApi(o => o.AddDocumentTransformer((doc, _, _) =>
         {
