@@ -15,7 +15,7 @@ public sealed class SecurityMiddlewareTests : IDisposable
     }
 
     /// <summary>Sends one request from this PC through the middleware; 200 = it reached the endpoint.</summary>
-    private async Task<int> Send(string? configuredKey = null, string host = "localhost:5250", string? origin = null, string? key = null)
+    private async Task<int> Send(string? configuredKey = null, string host = "localhost:5250", string? origin = null, string? key = null, string path = "/api/models/x/start")
     {
         var file = Path.Combine(_dir, "quipu.yaml");
         File.WriteAllText(file, $"paths: {{ models: {_dir}, installs: {_dir} }}\n" + (configuredKey is null ? "" : $"server: {{ apiKey: {configuredKey} }}\n"));
@@ -26,7 +26,7 @@ public sealed class SecurityMiddlewareTests : IDisposable
         var ctx = new DefaultHttpContext();
         ctx.Connection.RemoteIpAddress = IPAddress.Loopback;
         ctx.Request.Method = "POST";
-        ctx.Request.Path = "/api/models/x/start";
+        ctx.Request.Path = path;
         ctx.Request.Host = new HostString(host);
         if (origin is not null) ctx.Request.Headers.Origin = origin;
         if (key is not null) ctx.Request.Headers["X-Api-Key"] = key;
@@ -52,4 +52,12 @@ public sealed class SecurityMiddlewareTests : IDisposable
     [InlineData("s3cret", 200)]
     public async Task Api_key_is_required_when_set(string? key, int expected) =>
         Assert.Equal(expected, await Send(configuredKey: "s3cret", key: key));
+
+    [Fact]
+    public async Task Model_endpoint_needs_the_api_key_too() =>
+        Assert.Equal(401, await Send(configuredKey: "s3cret", path: "/v1/chat/completions"));
+
+    [Fact]
+    public async Task Other_website_cannot_use_the_model_endpoint() =>
+        Assert.Equal(403, await Send(origin: "http://evil.example.com", path: "/v1/chat/completions"));
 }

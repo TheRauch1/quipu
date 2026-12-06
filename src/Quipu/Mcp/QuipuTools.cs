@@ -71,9 +71,12 @@ public sealed class QuipuTools(
         J(instances.Get(name)?.Logs(0, tail).Select(l => l.Text) ?? []);
 
     [McpServerTool(Name = "export_pi_config", ReadOnly = true), Description(
-        "models.json for the pi coding agent (~/.pi/agent/models.json) pointing at a model's llama-server: provider 'quipu', " +
-        "context window, max tokens, vision and reasoning support (read from the running server). Merge the model entry into an existing file.")]
-    public async Task<string> ExportPiConfig(string name,
+        "models.json for the pi coding agent (~/.pi/agent/models.json): one provider 'quipu' at Quipu's OpenAI-compatible /v1 endpoint, " +
+        "which routes each request to the model it names and starts that model on demand. Lists every downloaded model (or just one) with " +
+        "context window, max tokens, vision and reasoning support / thinking levels (from each server's /props, remembered from its last run). " +
+        "Replace any existing 'quipu' provider in the file with this one.")]
+    public async Task<string> ExportPiConfig(
+        [Description("Only this model profile (default: every downloaded model)")] string? name = null,
         [Description("Address pi should connect to (default 127.0.0.1; a LAN IP when pi runs on another machine)")] string? host = null) =>
         J(await piExport.ExportAsync(name, host, null, CancellationToken.None));
 

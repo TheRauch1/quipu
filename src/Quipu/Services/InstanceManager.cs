@@ -44,6 +44,8 @@ public sealed class ModelInstance
     public string Url => $"http://{(Host is "0.0.0.0" or "::" ? "127.0.0.1" : Host)}:{Port}";
     [JsonIgnore] internal Process? Process { get; set; }
     [JsonIgnore] internal string? Fingerprint { get; set; }
+    /// <summary>Model + mmproj files this instance runs (see CapabilityStore.KeyFor).</summary>
+    [JsonIgnore] internal string? CapabilityKey { get; set; }
     [JsonIgnore] internal bool StopRequested { get; set; }
     [JsonIgnore] internal StreamWriter? LogWriter { get; set; }
 
@@ -96,7 +98,8 @@ public sealed class ModelInstance
 public sealed record LogLine(long Seq, DateTimeOffset Time, string Text);
 
 public sealed class InstanceManager(
-    ConfigStore config, BuildManager builds, HuggingFaceService hf, IHttpClientFactory httpFactory, ILogger<InstanceManager> log)
+    ConfigStore config, BuildManager builds, HuggingFaceService hf, CapabilityStore capabilities, IHttpClientFactory httpFactory,
+    ILogger<InstanceManager> log)
     : IDisposable
 {
     private readonly ConcurrentDictionary<string, ModelInstance> _instances = new(StringComparer.OrdinalIgnoreCase);
@@ -175,6 +178,7 @@ public sealed class InstanceManager(
                 CommandLine = CommandBuilder.Render(build.ServerExe, args),
                 StartedAt = DateTimeOffset.Now,
                 Fingerprint = Fingerprint(cfg, name, m, port, build),
+                CapabilityKey = CapabilityStore.KeyFor(cfg, m),
                 IdleUnloadMinutes = effective.IdleUnloadMinutes is > 0 ? effective.IdleUnloadMinutes : null,
                 SleepChanged = (i, asleep) =>
                 {
@@ -273,6 +277,8 @@ public sealed class InstanceManager(
                     inst.ReadyAt = DateTimeOffset.Now;
                     inst.LastActivityAt = inst.ReadyAt;
                     inst.Append($"[quipu] ready after {(inst.ReadyAt - inst.StartedAt)?.TotalSeconds:F1}s at {inst.Url}");
+                    // remember vision / reasoning support so client configs can list this model while it is stopped
+                    if (inst.CapabilityKey is { } key) await capabilities.ProbeAsync(inst.Url, inst.Name, key);
                     return;
                 }
             }

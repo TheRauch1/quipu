@@ -26,6 +26,8 @@
     <Compile Include="..\..\src\Quipu\Services\BuildSpec.cs" Link="App\BuildSpec.cs" />
     <Compile Include="..\..\src\Quipu\Services\JobService.cs" Link="App\JobService.cs" />
     <Compile Include="..\..\src\Quipu\Api\Middleware.cs" Link="App\Middleware.cs" />
+    <Compile Include="..\..\src\Quipu\Services\RequestModel.cs" Link="App\RequestModel.cs" />
+    <Compile Include="..\..\src\Quipu\Services\CapabilityStore.cs" Link="App\CapabilityStore.cs" />
   </ItemGroup>
 
   <ItemGroup>

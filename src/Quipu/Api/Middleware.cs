@@ -22,7 +22,7 @@ public sealed class SecurityMiddleware(RequestDelegate next, ConfigStore config)
         }
 
         var path = ctx.Request.Path;
-        var guarded = path.StartsWithSegments("/api") || path.StartsWithSegments("/mcp");
+        var guarded = path.StartsWithSegments("/api") || path.StartsWithSegments("/mcp") || path.StartsWithSegments("/v1");
         if (!guarded)
         {
             await next(ctx);

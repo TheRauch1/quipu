@@ -252,6 +252,8 @@ $("#models-grid").addEventListener("click", async (e) => {
   } catch { } finally { btn.disabled = false; }
 });
 
+$("#btn-pi-all").addEventListener("click", () => openPiExport(null));
+
 $("#btn-stop-all").addEventListener("click", async () => {
   const running = state.models.filter((m) => m.state === "Ready" || m.state === "Starting");
   for (const m of running) await api(`/models/${encodeURIComponent(m.name)}/stop`, { method: "POST" }).catch(() => { });
@@ -466,29 +468,34 @@ function openLogs(name) {
 }
 
 // ================================================================ pi export
+// name = one model, null = every downloaded model
 async function openPiExport(name, host) {
   const q = host ? `?host=${encodeURIComponent(host)}` : "";
   let r;
-  try { r = await api(`/models/${encodeURIComponent(name)}/export/pi${q}`); }
+  try { r = await api(name ? `/models/${encodeURIComponent(name)}/export/pi${q}` : `/export/pi${q}`); }
   catch (err) { toast(err.message, "err"); return; }
   const full = JSON.stringify(r.config, null, 2);
-  const entry = JSON.stringify(r.model, null, 2);
-  openDrawer(`${name} — pi config`, `
+  const models = r.config.providers[r.provider].models;
+  const entries = models.map((m) => JSON.stringify(m, null, 2)).join(",\n");
+  openDrawer(`${name ? `${name} — ` : ""}pi config`, `
     <div class="form">
       <label>pi connects to
         <span class="hint">127.0.0.1 if pi runs on this PC, the LAN address if it runs on another machine</span>
         <select id="pi-host">${r.hosts.map((h) => `<option ${h === r.host ? "selected" : ""}>${esc(h)}</option>`).join("")}</select>
       </label>
     </div>
-    <p class="muted small">Save as <code>${esc(r.path)}</code>. If that file already has a <code>${esc(r.provider)}</code> provider, add just the model entry to its <code>models</code> list. Then pick it in pi with <code>/model</code>.</p>
+    <p class="muted small">One provider, <code>${esc(r.provider)}</code>, at <code>${esc(r.baseUrl)}</code>. Quipu sends each request to the model it names and starts that model when needed.
+      Save as <code>${esc(r.path)}</code>, replacing any <code>${esc(r.provider)}</code> provider already there. Then pick a model in pi with <code>/model</code>.</p>
+    ${name ? `<p class="muted small"><a href="#" id="pi-all">All models in one provider →</a></p>` : ""}
     ${r.notes.map((n) => `<p class="small warn-text">${esc(n)}</p>`).join("")}
     <pre class="cmd" id="pi-json">${esc(full)}</pre>`,
-    `<button class="btn ghost" id="pi-copy-entry" style="margin-right:auto">Copy model entry</button>
+    `<button class="btn ghost" id="pi-copy-entry" style="margin-right:auto">Copy model ${models.length === 1 ? "entry" : "entries"}</button>
      <button class="btn ghost" id="pi-copy">Copy</button>
      <button class="btn primary" id="pi-download">⭳ models.json</button>`);
   $("#pi-host").onchange = (e) => openPiExport(name, e.target.value);
+  if (name) $("#pi-all").onclick = (e) => { e.preventDefault(); openPiExport(null, host); };
   $("#pi-copy").onclick = () => copyText(full).then(() => toast("Copied models.json", "ok"));
-  $("#pi-copy-entry").onclick = () => copyText(entry).then(() => toast("Copied model entry", "ok"));
+  $("#pi-copy-entry").onclick = () => copyText(entries).then(() => toast("Copied", "ok"));
   $("#pi-download").onclick = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([full + "\n"], { type: "application/json" }));

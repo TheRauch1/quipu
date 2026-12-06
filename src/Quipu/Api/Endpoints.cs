@@ -158,7 +158,12 @@ public static class Endpoints
             .WithSummary("The llama-server command line this profile produces");
         mg.MapGet("/{name}/export/pi", async (PiExportService pi, HttpContext http, string name, string? host, CancellationToken ct) =>
                 await pi.ExportAsync(name, host, http.Request.Host.Host, ct))
-            .WithSummary("models.json for the pi coding agent (~/.pi/agent/models.json) pointing at this model; host= picks the address pi should use");
+            .WithSummary("models.json for the pi coding agent with only this model (through Quipu's /v1 endpoint); host= picks the address pi should use");
+
+        api.MapGet("/export/pi", async (PiExportService pi, HttpContext http, string? host, CancellationToken ct) =>
+                await pi.ExportAsync(null, host, http.Request.Host.Host, ct))
+            .WithSummary("models.json for the pi coding agent (~/.pi/agent/models.json): one 'quipu' provider at Quipu's /v1 endpoint with every downloaded model")
+            .WithTags("Models");
 
         api.MapGet("/files", (ModelService m) => new { disk = m.Disk(), files = m.ScanDisk() })
             .WithSummary("All GGUF files in the models directory").WithTags("Models");
@@ -237,6 +242,24 @@ public static class Endpoints
         jg.MapDelete("/{id}", (JobService j, string id) => j.Cancel(id) ? Results.Accepted() : Results.NotFound())
             .WithSummary("Cancel a running job (partial downloads are resumed next time)");
         jg.MapPost("/clear", (JobService j) => new { removed = j.ClearFinished() }).WithSummary("Remove finished jobs");
+    }
+}
+
+public static class OpenAiEndpoints
+{
+    /// <summary>One OpenAI-compatible API for all models: /v1/* is forwarded to the model named in the request.</summary>
+    public static void MapOpenAiRouter(this WebApplication app)
+    {
+        var v1 = app.MapGroup("/v1").WithTags("OpenAI-compatible");
+        v1.MapGet("/models", (ModelRouter r) => r.ListModels())
+            .WithSummary("Every downloaded model, by the id clients send as \"model\"");
+        v1.MapGet("/models/{id}", (ModelRouter r, string id) => r.GetModel(id) is { } m
+                ? Results.Ok(m)
+                : Results.Json(new { error = new { message = $"Model '{id}' is not configured in Quipu", type = "invalid_request_error", code = "model_not_found" } }, statusCode: 404))
+            .WithSummary("One model");
+        v1.Map("/{**path}", (ModelRouter r, HttpContext ctx) => r.ProxyAsync(ctx))
+            .WithSummary("Forwarded to the llama-server of the model named in the body's \"model\" field (started on demand)")
+            .ExcludeFromDescription();
     }
 }
 

@@ -12,7 +12,8 @@ A Windows app for running [llama.cpp](https://github.com/ggml-org/llama.cpp) on 
 - uses **config as code**: everything lives in one `quipu.yaml`, which hot-reloads when you edit it and has an **Apply** command
 - handles **Hugging Face tokens**: several named tokens, checked against huggingface.co and encrypted with Windows DPAPI (never in the YAML)
 - has a **REST API** (OpenAPI docs at `/docs`) and an **MCP server** (`/mcp`), so an AI assistant like Claude can manage it for you
-- **exports pi config**: a `models.json` entry for the [pi coding agent](https://github.com/earendil-works/pi), per model
+- serves **one OpenAI-compatible endpoint for all models** (`http://127.0.0.1:5250/v1`): each request goes to the model it names, and that model starts on demand
+- **exports pi config**: a `models.json` for the [pi coding agent](https://github.com/earendil-works/pi) with one provider and every model, reasoning levels included
 - runs in the tray: start and stop models, open folders, start with Windows
 
 One self-contained `Quipu.exe` (.NET 11). You don't need the .NET runtime, and the build runs in Docker.
@@ -155,6 +156,8 @@ Interactive docs: **http://127.0.0.1:5250/docs**. OpenAPI: `/openapi/v1.json`.
 | Models | `GET /api/models`, `GET/PUT/PATCH/DELETE /api/models/{name}`, `POST /api/models/{name}/start\|stop\|restart\|download\|rename`, `GET /api/models/{name}/logs?since=`, `GET /api/models/{name}/command`, `GET /api/files` |
 | Hugging Face | `GET /api/hf/search?q=`, `GET /api/hf/files?repo=`, `POST /api/hf/add`, `GET /api/hf/tokens`, `PUT/DELETE /api/hf/tokens/{name}`, `POST /api/hf/tokens/{name}/activate\|validate`, `POST /api/hf/tokens/deactivate` |
 | Jobs | `GET /api/jobs`, `GET /api/jobs/{id}`, `DELETE /api/jobs/{id}` (cancel), `POST /api/jobs/clear` |
+| Export | `GET /api/export/pi?host=`, `GET /api/models/{name}/export/pi?host=` |
+| OpenAI-compatible | `GET /v1/models`, `GET /v1/models/{id}`, and every other `/v1/*` route (`/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, …), forwarded to the model named in the body |
 
 Examples:
 
@@ -171,18 +174,28 @@ irm -Method Patch http://127.0.0.1:5250/api/models/qwen3-8b -ContentType applica
 irm -Method Post  http://127.0.0.1:5250/api/models/qwen3-8b/restart
 ```
 
-Every running model serves the OpenAI-compatible API at `http://127.0.0.1:<port>/v1` and llama.cpp's chat UI at `http://127.0.0.1:<port>/`.
+## One OpenAI-compatible endpoint for all models
 
-## Use a model in pi
+Quipu serves the OpenAI-compatible API for **every model** at its own address: **`http://127.0.0.1:5250/v1`**. Clients configure one base URL and pick a model by name.
 
-Each model card has a **pi** button. It shows a `models.json` for the [pi coding agent](https://github.com/earendil-works/pi) that points at that model's llama-server, with **Copy**, **Copy model entry** and **Download** buttons.
+- **Routing:** a request goes to the llama-server of the model named in its `"model"` field: the profile's `alias`, or else its name. Without a `model` field it goes to the only running model.
+- **On demand:** if that model isn't running, Quipu starts it and answers once it has loaded. `server.maxActiveModels` still applies, so with the default of 1, asking for another model swaps it in. A swap waits up to 10 minutes for answers already streaming from the old model.
+- **Model list:** `GET /v1/models` lists every downloaded model, with a `status` of `loaded`, `sleeping`, `loading` or `stopped`.
+- **Streaming:** answers stream through as they are generated. If the client disconnects, llama-server stops generating.
+- **Access:** the same rules as the rest of Quipu: localhost always, other machines only with `server.allowedNetworks` or `server.apiKey` (send the key as `Authorization: Bearer <key>`). See [Use it from the local network](#use-it-from-the-local-network).
 
-- **Save it as** `%USERPROFILE%\.pi\agent\models.json` (`~/.pi/agent/models.json` on Linux/macOS), then pick the model in pi with `/model`.
-- **Already have a `quipu` provider in that file?** Add only the model entry to its `models` list.
-- **What it fills in:** the provider is `quipu` (`openai-completions`). The entry gets the model id (`alias`), its `baseUrl`, the context window per slot, and `maxTokens` from `-n`.
-- **Vision and reasoning:** while the model is running, Quipu reads the server's `/props`, which tells it whether the model takes images, whether it reasons, and which reasoning-effort levels pi's thinking levels map to. If the model isn't running, these are guessed from the profile.
-- **Address:** "pi connects to" picks the address pi uses, `127.0.0.1` or this PC's LAN address. It defaults to the address you opened the dashboard with.
-- **API and MCP:** `GET /api/models/{name}/export/pi?host=` and the `export_pi_config` MCP tool return the same file.
+Each model's llama-server still runs on its own port (`port:` in the profile, or the next free one from `server.modelPortStart`). `/v1` forwards to that port, so clients don't need it. The port also serves llama.cpp's chat UI at `http://127.0.0.1:<port>/`.
+
+## Use your models in pi
+
+The **pi config** button above the model list shows a `models.json` for the [pi coding agent](https://github.com/earendil-works/pi). It has one provider, `quipu`, at Quipu's `/v1` endpoint, with every downloaded model. The **pi** button on a model card shows the same file with only that model.
+
+- **Save it as** `%USERPROFILE%\.pi\agent\models.json` (`~/.pi/agent/models.json` on Linux/macOS), replacing any `quipu` provider already in it. Then pick a model in pi with `/model`. Quipu starts it when pi sends the first request.
+- **What it fills in:** the provider gets `baseUrl` and `api: openai-completions`. Each model gets its id (`alias`), the context window per slot, and `maxTokens` from `-n`.
+- **Vision and reasoning:** each time a model starts, Quipu reads the server's `/props` and remembers the result in `%LOCALAPPDATA%\Quipu\capabilities.json`. That tells it whether the model takes images, whether it reasons, and which reasoning-effort levels the chat template accepts. The export maps pi's thinking levels onto those levels and hides the rest. A model that hasn't run since it was added (or since its file changed) is guessed from the profile, and the export says so.
+- **Address:** "pi connects to" picks the address pi uses: `127.0.0.1`, or this PC's LAN address when Quipu listens on the network.
+- **API key:** with `server.apiKey` set, the export puts it in `apiKey`.
+- **API and MCP:** `GET /api/export/pi?host=` (all models), `GET /api/models/{name}/export/pi?host=` (one model) and the `export_pi_config` MCP tool return the same file.
 
 ## Use it from the local network
 
@@ -197,7 +210,7 @@ defaults:
   host: 0.0.0.0                    # model servers on all interfaces
 ```
 
-Restart the models after changing `host`. In the pi export, pick this PC's LAN address in the host list.
+Restart the models after changing `host`. Each model then has its own URL (`http://<this PC's IP>:<port>/v1`). The single `/v1` endpoint and the pi export use Quipu's own address, so for those, open Quipu to the network as in [The dashboard too](#the-dashboard-too).
 
 - **No client filter in llama-server:** llama-server can't restrict which machines connect. Limit the model ports with a Windows Firewall rule. Run this once in an admin PowerShell:
 
@@ -206,7 +219,7 @@ Restart the models after changing `host`. In the pi export, pick this PC's LAN a
   ```
 
 - **Windows "allow access" prompt:** if Windows asks the first time a server starts, choose **Cancel**. The rule above already covers it, and allowing it there opens the program to every network.
-- **Optional key:** to require one on the model APIs too, add `--api-key <key>` to `defaults.args`. The pi export picks it up.
+- **Optional key:** to require one on the model APIs too, add `--api-key <key>` to `defaults.args`. Quipu's `/v1` sends that key to the model for you.
 
 ### The dashboard too
 
@@ -216,7 +229,7 @@ server:
   allowedNetworks: [10.0.0.0/24]   # localhost always works
 ```
 
-Restart Quipu after changing `listen`, then open `http://<this PC's IP>:5250` (or its Windows computer name) from another machine. `allowedNetworks` makes Quipu reject dashboard, API and MCP requests from any other network with 403. Add port `5250` to the firewall rule.
+Restart Quipu after changing `listen`, then open `http://<this PC's IP>:5250` (or its Windows computer name) from another machine. The single model endpoint is then `http://<this PC's IP>:5250/v1`, and the pi export offers the LAN address. `allowedNetworks` makes Quipu reject dashboard, API, MCP and `/v1` requests from any other network with 403. Add port `5250` to the firewall rule.
 
 ## Let Claude manage it (MCP)
 
@@ -243,8 +256,8 @@ The 25 tools cover status/GPU, listing, starting, stopping and restarting models
 - **Network:** it listens on `127.0.0.1` only by default.
 - **Other machines:** listening on `0.0.0.0` alone doesn't open Quipu to them. They are refused until you set `server.allowedNetworks` (e.g. `10.0.0.0/24`) or `server.apiKey`. Localhost always works.
 - **Warnings:** the dashboard shows a warning while Quipu or a model server can be reached from the network without a key.
-- **Browser access:** cross-origin requests to `/api` and `/mcp` are rejected, so web pages can't drive the API. Quipu also only answers to an IP address, `localhost` or this PC's name, so a web page can't get around that by pointing its own domain at your PC (DNS rebinding).
-- **API key:** with `server.apiKey` set, every `/api` and `/mcp` call must send it (`X-Api-Key` or `Authorization: Bearer`).
+- **Browser access:** cross-origin requests to `/api`, `/mcp` and `/v1` are rejected, so web pages can't drive the API. Quipu also only answers to an IP address, `localhost` or this PC's name, so a web page can't get around that by pointing its own domain at your PC (DNS rebinding).
+- **API key:** with `server.apiKey` set, every `/api`, `/mcp` and `/v1` call must send it (`X-Api-Key` or `Authorization: Bearer`).
 - **Tokens:** stored in `%LOCALAPPDATA%\Quipu\secrets.json`, encrypted with DPAPI for your Windows user. The API only ever returns them masked.
 - **llama-server:** it has no client filter of its own. If you bind it beyond localhost, add `--api-key <key>` to a model's `args` (or to `defaults.args`), or limit its ports with a firewall rule.
 
@@ -267,6 +280,8 @@ src/Quipu/
     InstanceManager.cs        llama-server processes, logs, health, ports, idle sleep, one-model limit
     CommandBuilder.cs         profile + defaults -> command line
     ModelService.cs           profiles + disk + downloads
+    ModelRouter.cs            one OpenAI-compatible /v1 for all models, starts them on demand
+    CapabilityStore.cs        vision / reasoning support each model reported (/props), kept between runs
     PiExport.cs               models.json for the pi coding agent
     HuggingFaceService.cs     search, file listing, whoami
     SecretStore.cs            DPAPI token storage

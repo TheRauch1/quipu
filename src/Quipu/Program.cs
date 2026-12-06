@@ -202,7 +202,9 @@ public static class Program
         builder.Services.AddSingleton<GpuService>();
         builder.Services.AddSingleton<BuildManager>();
         builder.Services.AddSingleton<HuggingFaceService>();
+        builder.Services.AddSingleton<CapabilityStore>();
         builder.Services.AddSingleton<InstanceManager>();
+        builder.Services.AddSingleton<ModelRouter>();
         builder.Services.AddSingleton<ModelService>();
         builder.Services.AddSingleton<ReconcileService>();
         builder.Services.AddSingleton<PiExportService>();
@@ -229,6 +231,8 @@ public static class Program
             c.Timeout = TimeSpan.FromSeconds(30);
         });
         builder.Services.AddHttpClient("local", c => c.Timeout = TimeSpan.FromSeconds(3));
+        // answers from a model can take many minutes (long reasoning); the client's disconnect cancels instead
+        builder.Services.AddHttpClient(ModelRouter.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan);
 
         // surface binding errors (e.g. malformed JSON) through ErrorMiddleware with a message instead of an empty 400
         builder.Services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(o => o.ThrowOnBadRequest = true);
@@ -262,6 +266,7 @@ public static class Program
         app.MapOpenApi("/openapi/{documentName}.json");
         app.MapScalarApiReference("/docs", o => o.WithTitle("Quipu API"));
         app.MapQuipuApi();
+        app.MapOpenAiRouter();
         app.MapMcp("/mcp");
 
         return app;
